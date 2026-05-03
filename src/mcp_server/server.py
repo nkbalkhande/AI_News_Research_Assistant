@@ -50,6 +50,9 @@ class NewsAPIClient:
     def search(self, query: str, page_size: int = 5) -> list[dict]:
         """Search articles by keyword."""
         url = f"{self._base_url}/everything"
+        headers = {
+            "X-Api-Key": self._api_key   # ✅ IMPORTANT
+        }
         params = {
             "q": query,
             "language": "en",
@@ -59,7 +62,7 @@ class NewsAPIClient:
             "qInTitle": query,            # ← query must appear in title
         }
         try:
-            resp = self._client.get(url, params=params)
+            resp = self._client.get(url, params=params,headers=headers)
             resp.raise_for_status()
             return resp.json().get("articles", [])
         except Exception as exc:
@@ -69,6 +72,9 @@ class NewsAPIClient:
     def top_headlines(self, category: str = "technology", page_size: int = 5) -> list[dict]:
         """Fetch top headlines by category."""
         url = f"{self._base_url}/top-headlines"
+        headers = {
+            "X-Api-Key": self._api_key   # ✅ IMPORTANT
+        }
         params = {
             "category": category,
             "pageSize": page_size,
@@ -76,7 +82,7 @@ class NewsAPIClient:
             "apiKey": self._api_key,
         }
         try:
-            resp = self._client.get(url, params=params)
+            resp = self._client.get(url, params=params,headers=headers)
             resp.raise_for_status()
             return resp.json().get("articles", [])
         except Exception as exc:

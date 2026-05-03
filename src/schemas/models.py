@@ -62,6 +62,10 @@ class ChatResponse(BaseModel):
         default_factory=list,
         description="News articles referenced in the answer.",
     )
+    execution_time: float = Field(
+        default=0.0,
+        description="Execution time in seconds for the chat request.",
+    )
 
 
 class HealthResponse(BaseModel):

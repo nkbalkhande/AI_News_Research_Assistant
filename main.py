@@ -1,65 +1,74 @@
 """
-Application entrypoint for the AI News Research Assistant API.
+main.py — FastAPI application entry point.
+
+STARTUP SEQUENCE (BUG 2 FIX)
+─────────────────────────────
+Old sequence (broken):
+  1. lifespan starts
+  2. get_agent() [lru_cache] → creates NewsResearchAgent
+       └─ GitHubMCPToolRegistry.__init__ → schedules background task
+       └─ _build_tools() → 7 tools  ← logged too early
+  3. lifespan awaits background task → 41 tools arrive
+  4. first request → _build_tools() → 47 tools  ← should have been here from start
+
+New sequence (fixed):
+  1. lifespan starts
+  2. initialize_agent() called:
+       a. Creates GitHubMCPToolRegistry (no I/O)
+       b. await registry.await_ready()  ← BLOCKS until all 41 GitHub tools load
+       c. Creates NewsResearchAgent(gh_registry=registry)
+       d. _build_tools() → 47 tools  ← correct from the very first log line
+  3. Application startup complete — all 47 tools ready before first request
 """
 
-import asyncio
-import logging
 from contextlib import asynccontextmanager
+import logging
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-from src.api.dependencies import get_agent
-from src.config.config import get_settings
+from src.api.dependencies import initialize_agent
 from src.core.logging import LoggerFactory
 from src.routes.api.chat import router as chat_router
-from src.schemas.models import HealthResponse
-from src.tools.github_mcp_tools import get_github_tools_task
 
+LoggerFactory.setup()
 logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
-    LoggerFactory.setup()
+    """
+    App lifespan: initialise all resources before accepting traffic.
+
+    The key change: initialize_agent() awaits GitHub MCP tools BEFORE
+    creating the agent, so the agent always starts with all tools loaded.
+    """
     logger.info("Starting API server…")
-    # Warm up singleton agent
-    _ = get_agent()
-    
-    # Wait for GitHub MCP tools to load before app is ready
-    task = get_github_tools_task()
-    if task:
-        try:
-            await asyncio.wait_for(task, timeout=10.0)
-            logger.info("GitHub MCP tools loaded before startup complete")
-        except asyncio.TimeoutError:
-            logger.warning("GitHub MCP tools loading timed out; app will continue without them")
-        except Exception as exc:
-            logger.warning("GitHub MCP tools loading failed: %s; app will continue", exc)
-    
+
+    # This single call:
+    #   1. Creates GitHubMCPToolRegistry
+    #   2. Awaits all GitHub tools (blocks until done)
+    #   3. Creates and stores the NewsResearchAgent singleton
+    await initialize_agent()
+
+    logger.info("All tools loaded. Application startup complete.")
     yield
-    # Shutdown
-    logger.info("Shutting down API server…")
+    logger.info("Application shutting down…")
 
 
-def create_app() -> FastAPI:
-    settings = get_settings()
-    app = FastAPI(
-        title=settings.app.title,
-        version=settings.app.version,
-        docs_url="/docs",
-        redoc_url="/redoc",
-        lifespan=lifespan,
-    )
+app = FastAPI(
+    title="AI News Research Assistant",
+    description="AI-powered news research with real-time data and GitHub integration",
+    version="1.0.0",
+    lifespan=lifespan,
+)
 
-    # Routers
-    app.include_router(chat_router)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
-    # Health
-    @app.get("/health", response_model=HealthResponse)
-    async def health() -> HealthResponse:
-        return HealthResponse(status="ok", version=settings.app.version, mcp_connected=True)
-
-    return app
-
-
-app = create_app()
+app.include_router(chat_router)
